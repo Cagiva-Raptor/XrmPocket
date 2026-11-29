@@ -45,7 +45,7 @@ cd web
 npm run build
 ```
 
-Vereist: .NET 10 SDK (`brew install dotnet`, `export DOTNET_ROOT="/opt/homebrew/opt/dotnet/libexec"`)
+Vereist: .NET 11 SDK (`brew install dotnet`, `export DOTNET_ROOT="/opt/homebrew/opt/dotnet/libexec"`)
 en Node 26.
 
 ### Eerste query

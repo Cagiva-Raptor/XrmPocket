@@ -42,7 +42,7 @@ nog niet ingericht) en de app op een echte iPhone.
 ## 3. Structuur van de repo
 
 ```
-backend/XrmPocket.Api/           ASP.NET Core (.NET 10) — API + engine
+backend/XrmPocket.Api/           ASP.NET Core (.NET 11) — API + engine
   Program.cs                     endpoints, DI, statische bestanden
   Query/QueryService.cs          SQL → plan/FetchXML → uitvoering → JSON
   Query/SqlSafetyCheck.cs        alleen leesqueries (ScriptDom)
@@ -156,7 +156,7 @@ app-only blijven gebruiken.
 
 | Onderdeel | Versie | macOS | Linux |
 |---|---|---|---|
-| .NET SDK | 10.x | `brew install dotnet` + `export DOTNET_ROOT="/opt/homebrew/opt/dotnet/libexec"` | `dotnet-install.sh --channel 10.0` of pakketbeheer |
+| .NET SDK | 11.x | `brew install dotnet` + `export DOTNET_ROOT="/opt/homebrew/opt/dotnet/libexec"` | `dotnet-install.sh --channel 11.0` of pakketbeheer |
 | Node.js + npm | 26 / 11 | `brew install node` | NodeSource of `nvm` |
 | git + SSH-sleutel | — | zie 7.2 | idem |
 
@@ -249,10 +249,10 @@ in `afspraken/decisions.yaml` van deze projectrepo.
 
 ```powershell
 winget install --id Git.Git -e --source winget
-winget install --id Microsoft.DotNet.SDK.10 -e --source winget
+winget install --id Microsoft.DotNet.SDK.11 -e --source winget
 winget install --id OpenJS.NodeJS -e --source winget
 # controleer (nieuw PowerShell-venster):
-dotnet --version    # 10.x
+dotnet --version    # 11.x
 node --version      # 22 of nieuwer (op de Mac: 26)
 npm --version
 ```
@@ -380,7 +380,7 @@ sessietitel `Sauron - XrmPocket`, en de brug herstarten. De app zelf blijft op 4
 - [ ] schrijfquery geweigerd (`write_not_allowed`)
 - [ ] afspraken in §6 overgenomen (zeker: geen secrets, kleine commits, alleen lezen)
 - [ ] bij twijfel: vraag de gebruiker in plaats van te gokken
-- [ ] Windows-laptop: `dotnet --version` = 10.x, `node --version` ≥ 22, poort 4108 vrij
+- [ ] Windows-laptop: `dotnet --version` = 11.x, `node --version` ≥ 22, poort 4108 vrij
 - [ ] Windows-laptop: eigen deploy key in GitHub (geen privésleutel gekopieerd)
 - [ ] Windows-laptop: laptop-afsprakenrepo **niet** gemengd met dit project
 

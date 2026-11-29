@@ -10,7 +10,7 @@ de juiste FetchXML plus uitvoerbare resultaten?
 
 ## Antwoord
 
-Ja. Bewezen met een console-app (.NET 10) die de NuGet-package gebruikt, met
+Ja. Bewezen met een console-app (.NET 11) die de NuGet-package gebruikt, met
 **synthetische metadata** en een **zelfgemaakte `IOrganizationService`** als
 mock-connector. Geen Dataverse-verbinding, geen klantgegevens.
 
@@ -32,7 +32,7 @@ mock-connector. Geen Dataverse-verbinding, geen klantgegevens.
 
 | Onderdeel | Bewijs |
 |---|---|
-| Engine als library | NuGet `MarkMpn.Sql4Cds.Engine` 10.5.1 in een `net10.0`-console, geen XrmToolBox-verwijzing |
+| Engine als library | NuGet `MarkMpn.Sql4Cds.Engine` 10.5.1 in een `net11.0`-console, geen XrmToolBox-verwijzing |
 | SQL → FetchXML | `Sql4CdsCommand.GeneratePlan(false)` → plan-boom → `IFetchXmlExecutionPlanNode.FetchXmlString` |
 | Uitvoering | `command.ExecuteReader()` werkt; de engine vraagt FetchXML op via `IOrganizationService` |
 | Metadata | Eigen `IAttributeMetadataCache` met synthetische `EntityMetadata` is genoeg om plannen te bouwen |

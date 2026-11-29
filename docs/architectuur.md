@@ -13,7 +13,7 @@ engine die lokaal draait en Dataverse via **app-only** aanspreekt.
 iPhone / laptop (browser of PWA)
         │  HTTP, dezelfde origin
         ▼
-XrmPocket.Api  (ASP.NET Core, .NET 10, poort 4108)
+XrmPocket.Api  (ASP.NET Core, .NET 11, poort 4108)
    ├─ /api/connections     verbindingen (lijst, standaard, test, secret)
    ├─ /api/environments    sjablonen dev/test/acc/productie
    ├─ /api/query           SQL → FetchXML → rijen

@@ -269,3 +269,24 @@ notes:
       - docs/digest-xrmpocket.md
       - CONTEXT.md
     status: active
+  - id: 2026-11-30-dotnet-11-als-doelframework
+    date: 2026-11-30
+    title: "Doelframework van de backend is .NET 11 (was .NET 10)"
+    decision: "XrmPocket.Api target net11.0. De .NET 11 SDK (Homebrew formula dotnet,
+      winget Microsoft.DotNet.SDK.11) is de bouw- en draaiversie op alle machines.
+      Handhaving: bij een nieuwe .NET-versie eerst de engine-NuGet (MarkMpn.Sql4Cds.Engine)
+      op de nieuwe runtime verifiëren met curl-tests (health, SELECT, DELETE geweigerd)
+      voordat de TargetFramework wijzigt; port-binding via --urls op de commandoregel
+      bij conflicten, niet via env-variabelen."
+    rationale: "Homebrew heeft de .NET-installatie automatisch naar 11 bijgewerkt; het
+      project draaide daardoor niet meer (alleen runtime 11 aanwezig). Retargeten naar
+      net11.0 is sneller dan een parallelle .NET 10-runtime onderhouden, en de engine-
+      NuGet (10.5.1, net8.0-lib) draait zonder wijziging op de nieuwe runtime; de
+      smoke-test op 2026-11-30 bevestigde SELECT (incl. UPPER/LEN), filters en
+      write-weigering. Aanvullend: een ASPNETCORE_URLS-omgevingsvariabele werd door
+      appsettings 'Urls' overschreven en op een bezette poort faalde de start stilletjes."
+    files:
+      - backend/XrmPocket.Api/XrmPocket.Api.csproj
+      - HANDOVER.md
+      - CONTEXT.md
+    status: active

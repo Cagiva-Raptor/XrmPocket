@@ -7,7 +7,7 @@
 
 Web-app die **SQL 4 CDS** (SQL over Dataverse) bruikbaar maakt in de browser en op de
 iPhone. Geïnspireerd door XrmToolBox, maar eigen code: de MIT-engine
-`MarkMpn.Sql4Cds.Engine` draait **inprocess** in een ASP.NET Core-backend (.NET 10);
+`MarkMpn.Sql4Cds.Engine` draait **inprocess** in een ASP.NET Core-backend (.NET 11);
 de frontend is React + TypeScript + Vite (PWA).
 
 ## Status
@@ -28,7 +28,7 @@ cd web && npm run build                                  # → backend/.../wwwro
 ```
 
 macOS: `export DOTNET_ROOT="/opt/homebrew/opt/dotnet/libexec"`.
-Windows (Savaco-laptop): `winget install Microsoft.DotNet.SDK.10`, dan
+Windows (Savaco-laptop): `winget install Microsoft.DotNet.SDK.11`, dan
 `cd backend\XrmPocket.Api; dotnet run` — volledige stappen in `HANDOVER.md` §7.6.
 
 ## Verifiëren
