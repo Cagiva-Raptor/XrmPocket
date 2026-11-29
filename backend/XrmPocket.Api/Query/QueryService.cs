@@ -16,7 +16,7 @@ namespace XrmPocket.Api.Query;
 /// </summary>
 public sealed class QueryService
 {
-    private const int MaxSqlLength = 20_000;
+    private const int MaxSqlLength = 200_000;
 
     private readonly ConnectionStore _connections;
     private readonly ConnectionFactory _factory;
@@ -65,15 +65,16 @@ public sealed class QueryService
                 missing));
         }
 
-        if (!SqlSafetyCheck.IsReadOnly(sql, out var unsafeReason))
+        if (!SqlSafetyCheck.Check(sql, out var isWrite, out var unsafeReason))
         {
             return Fail(profile.Id, profile.Name, new QueryError(
-                "write_not_allowed",
-                "Deze versie voert enkel leesqueries uit.",
+                "not_supported",
+                "Deze instructie wordt niet ondersteund.",
                 unsafeReason));
         }
 
         var maxRows = Math.Clamp(request.MaxRows ?? _options.DefaultMaxRows, 1, _options.HardMaxRows);
+        var messages = new List<string>();
 
         try
         {
@@ -85,65 +86,120 @@ public sealed class QueryService
 
             using var connection = new Sql4CdsConnection(dataSources);
             using var command = connection.CreateCommand();
-            command.CommandText = sql;
+            command.CommandText = CollationCompatibility.Normalize(sql);
             command.CommandTimeout = profile.TimeoutSeconds;
+            using var cancelRegistration = cancellationToken.Register(() => command.Cancel());
+
+            connection.InfoMessage += (_, args) => messages.Add(args.Message.Message);
+
+            if (request.DryRun)
+            {
+                var dryPlan = command.GeneratePlan(compileForExecution: false);
+                var dryFetchXml = dryPlan
+                    .SelectMany(Walk)
+                    .OfType<IFetchXmlExecutionPlanNode>()
+                    .Select(node => node.FetchXmlString)
+                    .ToList();
+
+                return new QueryResponse
+                {
+                    Ok = true,
+                    ConnectionId = profile.Id,
+                    ConnectionName = profile.Name,
+                    FetchXml = dryFetchXml,
+                    Messages = new[] { "Controle geslaagd: de engine kan dit script plannen. Er is niets uitgevoerd." },
+                };
+            }
 
             var stopwatch = Stopwatch.StartNew();
-
-            // Plan (en dus de FetchXML) maken zonder uit te voeren: zo kan de UI de
-            // vertaling tonen, ook als de query daarna faalt.
-            var plan = command.GeneratePlan(compileForExecution: false);
-            var fetchXml = plan
-                .SelectMany(Walk)
-                .OfType<IFetchXmlExecutionPlanNode>()
-                .Select(node => node.FetchXmlString)
-                .ToList();
-
-            var columns = new List<ResultColumn>();
-            var rows = new List<IReadOnlyList<object?>>();
+            var fetchXml = new List<string>();
+            var resultSets = new List<QueryResultSet>();
             var truncated = false;
+            var rowsAffected = 0;
+            var hasRowsAffected = false;
+
+            // Dezelfde uitvoeringsroute als XrmToolbox: ExecuteReader voor het hele
+            // script, inclusief DML, PRINT en meerdere resultaatsets.
+            if (!isWrite)
+            {
+                var plan = command.GeneratePlan(compileForExecution: false);
+                fetchXml.AddRange(plan
+                    .SelectMany(Walk)
+                    .OfType<IFetchXmlExecutionPlanNode>()
+                    .Select(node => node.FetchXmlString));
+            }
+
+            command.StatementCompleted += (_, args) =>
+            {
+                if (args.RecordsAffected >= 0)
+                {
+                    rowsAffected += args.RecordsAffected;
+                    hasRowsAffected = true;
+                }
+            };
 
             using (var reader = command.ExecuteReader())
             {
-                for (var i = 0; i < reader.FieldCount; i++)
-                    columns.Add(new ResultColumn(reader.GetName(i), reader.GetDataTypeName(i)));
-
-                while (reader.Read())
+                if (!reader.IsClosed)
                 {
-                    if (rows.Count >= maxRows)
+                    do
                     {
-                        truncated = true;
-                        break;
+                        var columns = new List<ResultColumn>();
+                        for (var i = 0; i < reader.FieldCount; i++)
+                            columns.Add(new ResultColumn(reader.GetName(i), reader.GetDataTypeName(i)));
+
+                        var rows = new List<IReadOnlyList<object?>>();
+                        while (reader.Read())
+                        {
+                            if (rows.Count >= maxRows)
+                            {
+                                truncated = true;
+                                break;
+                            }
+
+                            var values = new object?[reader.FieldCount];
+                            for (var i = 0; i < reader.FieldCount; i++)
+                                values[i] = ToJsonValue(reader.IsDBNull(i) ? null : reader.GetValue(i));
+                            rows.Add(values);
+                        }
+
+                        if (columns.Count > 0)
+                            resultSets.Add(new QueryResultSet(columns, rows, rows.Count >= maxRows));
                     }
-
-                    var values = new object?[reader.FieldCount];
-
-                    for (var i = 0; i < reader.FieldCount; i++)
-                        values[i] = ToJsonValue(reader.IsDBNull(i) ? null : reader.GetValue(i));
-
-                    rows.Add(values);
+                    while (reader.NextResult());
                 }
             }
 
             stopwatch.Stop();
             _connections.Touch(profile.Id);
+            var primary = resultSets.FirstOrDefault();
 
             return new QueryResponse
             {
                 Ok = true,
                 ConnectionId = profile.Id,
                 ConnectionName = profile.Name,
-                Columns = columns,
-                Rows = rows,
+                Columns = primary?.Columns ?? Array.Empty<ResultColumn>(),
+                Rows = primary?.Rows ?? Array.Empty<IReadOnlyList<object?>>(),
+                ResultSets = resultSets,
                 Truncated = truncated,
                 FetchXml = fetchXml,
+                Messages = messages,
+                RowsAffected = hasRowsAffected ? rowsAffected : null,
                 DurationMs = Math.Round(stopwatch.Elapsed.TotalMilliseconds, 1)
             };
         }
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Query op verbinding {Connection} mislukt", profile.Name);
-            return Fail(profile.Id, profile.Name, MapError(ex, profile));
+            return new QueryResponse
+            {
+                Ok = false,
+                ConnectionId = profile.Id,
+                ConnectionName = profile.Name,
+                Messages = messages,
+                Error = WithLocation(MapError(ex, profile), ex, sql)
+            };
         }
     }
 
@@ -174,7 +230,7 @@ public sealed class QueryService
 
     private static QueryError MapError(Exception ex, ConnectionProfile profile)
     {
-        var message = ex.GetBaseException().Message;
+        var message = CleanMessage(ex.GetBaseException().Message);
 
         if (ex is ConnectionNotConfiguredException)
         {
@@ -200,7 +256,125 @@ public sealed class QueryService
                     : "Controleer tabel- en kolomnamen en je rechten in deze omgeving.");
         }
 
-        return new QueryError("unexpected", message.Trim(), "Zie de backend-log voor details.");
+        return new QueryError("unexpected", message, "Zie de backend-log voor details.");
+    }
+
+
+    private static string CleanMessage(string raw)
+    {
+        var text = raw.Trim();
+        var cut = text.IndexOf("\nRequestId:", StringComparison.Ordinal);
+
+        if (cut >= 0)
+            text = text[..cut].Trim();
+
+        if (text.StartsWith('{'))
+        {
+            try
+            {
+                using var document = System.Text.Json.JsonDocument.Parse(text);
+                if (document.RootElement.TryGetProperty("Message", out var message))
+                    text = message.GetString() ?? text;
+            }
+            catch (System.Text.Json.JsonException)
+            {
+                // Geen geldige JSON: de ruwe tekst blijft staan.
+            }
+        }
+
+        return text;
+    }
+
+    private static QueryError WithLocation(QueryError error, Exception ex, string sql)
+    {
+        var quoted = System.Text.RegularExpressions.Regex.Match(error.Message, "'([^']+)'");
+
+        if (quoted.Success)
+        {
+            var pattern = @"(?<![\w@#])" + System.Text.RegularExpressions.Regex.Escape(quoted.Groups[1].Value) + @"(?!\w)";
+            var match = System.Text.RegularExpressions.Regex.Match(sql, pattern, System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
+            if (match.Success)
+            {
+                var (line, column) = PositionOf(sql, match.Index);
+                return error with { Line = line, Column = column };
+            }
+        }
+
+        var (engineLine, engineColumn) = FindLocation(ex, sql);
+        return error with { Line = engineLine, Column = engineColumn };
+    }
+
+    private static (int Line, int Column) PositionOf(string sql, int offset)
+    {
+        var before = sql[..offset];
+        return (before.Count(c => c == '\n') + 1, offset - (before.LastIndexOf('\n') + 1) + 1);
+    }
+
+    /// <summary>
+    /// Zoekt regel- en kolomnummer van de fout. De engine-types zijn niet gedocumenteerd,
+    /// dus lezen we eigenschappen via reflectie: een regelnummer als de engine dat geeft,
+    /// anders de positie (offset) in de SQL, die we zelf omrekenen.
+    /// </summary>
+    private static (int? Line, int? Column) FindLocation(Exception ex, string sql)
+    {
+        for (Exception? current = ex; current != null; current = current.InnerException)
+        {
+            var found = ReadLocation(current, sql);
+            if (found.Line != null)
+                return found;
+
+            var errors = current.GetType().GetProperty("Errors")?.GetValue(current) as System.Collections.IEnumerable;
+
+            if (errors != null)
+            {
+                foreach (var item in errors)
+                {
+                    if (item == null)
+                        continue;
+
+                    found = ReadLocation(item, sql);
+                    if (found.Line != null)
+                        return found;
+                }
+            }
+        }
+
+        return (null, null);
+    }
+
+    private static (int? Line, int? Column) ReadLocation(object target, string sql)
+    {
+        var offset = ReadInt(target, "Offset") ?? ReadInt(target, "StartOffset") ?? ReadInt(target, "Index");
+
+        if (offset is >= 0 && offset <= sql.Length)
+        {
+            var before = sql[..offset.Value];
+            var lineNumber = before.Count(c => c == '\n') + 1;
+            var columnNumber = offset.Value - (before.LastIndexOf('\n') + 1) + 1;
+            return (lineNumber, columnNumber);
+        }
+
+        var line = ReadInt(target, "LineNumber") ?? ReadInt(target, "ErrorLine") ?? ReadInt(target, "StartLine");
+        var column = ReadInt(target, "ColumnNumber") ?? ReadInt(target, "Column");
+
+        if (line is > 0)
+            return (line, column is > 0 ? column : null);
+
+        return (null, null);
+    }
+
+    private static int? ReadInt(object target, string name)
+    {
+        var value = target.GetType().GetProperty(name)?.GetValue(target);
+
+        return value switch
+        {
+            int number => number,
+            short number => number,
+            long number when number is >= 0 and <= int.MaxValue => (int)number,
+            _ => null
+        };
     }
 
     private static QueryResponse Fail(string? connectionId, string? connectionName, QueryError error) => new()
