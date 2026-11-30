@@ -980,9 +980,11 @@ td.cell-null {
 
 /* CodeMirror-editor (SQL) */
 .sql-codemirror {
-  min-height: 420px;
-  height: 70dvh;
+  min-height: 220px;
+  height: 34dvh;
   max-height: none;
+  resize: vertical;
+  overflow: hidden;
 }
 
 .sql-codemirror .cm-editor {
