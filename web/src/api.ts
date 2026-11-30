@@ -321,6 +321,29 @@ export interface SavedStatement {
   createdOn: string
 }
 
+export interface UserFunction {
+  name: string
+  parameters: string[]
+  body: string
+  description: string | null
+}
+
+export function listFunctions(): Promise<{ functions: UserFunction[] }> {
+  return request('/api/functions')
+}
+
+export function saveUserFunction(value: UserFunction): Promise<UserFunction> {
+  return request<UserFunction>(`/api/functions/${encodeURIComponent(value.name)}`, {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(value),
+  })
+}
+
+export function deleteUserFunction(name: string): Promise<unknown> {
+  return request(`/api/functions/${encodeURIComponent(name)}`, { method: 'DELETE' })
+}
+
 export function listStatements(kind: 'sql' | 'fetchxml' = 'sql'): Promise<{ statements: SavedStatement[] }> {
   return request(`/api/statements?kind=${kind}`)
 }

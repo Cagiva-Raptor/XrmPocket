@@ -7,6 +7,7 @@ using Microsoft.Xrm.Sdk;
 using XrmPocket.Api.Configuration;
 using XrmPocket.Api.Connections;
 using XrmPocket.Api.Mock;
+using XrmPocket.Api.Functions;
 
 namespace XrmPocket.Api.Query;
 
@@ -22,17 +23,20 @@ public sealed class QueryService
     private readonly ConnectionFactory _factory;
     private readonly XrmPocketOptions _options;
     private readonly ILogger<QueryService> _logger;
+    private readonly UserFunctionStore _functions;
 
     public QueryService(
         ConnectionStore connections,
         ConnectionFactory factory,
         IOptions<XrmPocketOptions> options,
-        ILogger<QueryService> logger)
+        ILogger<QueryService> logger,
+        UserFunctionStore functions)
     {
         _connections = connections;
         _factory = factory;
         _options = options.Value;
         _logger = logger;
+        _functions = functions;
     }
 
     public async Task<QueryResponse> ExecuteAsync(QueryRequest request, CancellationToken cancellationToken)
@@ -41,6 +45,15 @@ public sealed class QueryService
 
         if (string.IsNullOrEmpty(sql))
             return Fail(null, null, new QueryError("empty_sql", "De query is leeg.", "Typ een SELECT-statement en probeer opnieuw."));
+
+        try
+        {
+            sql = UserFunctionExpander.Expand(sql, _functions.List());
+        }
+        catch (FunctionExpansionException ex)
+        {
+            return Fail(null, null, new QueryError("function_error", ex.Message, "Controleer de functienaam, argumenten en recursie."));
+        }
 
         if (sql.Length > MaxSqlLength)
             return Fail(null, null, new QueryError("sql_too_long", $"De query is te lang ({sql.Length} tekens, max {MaxSqlLength}).", null));

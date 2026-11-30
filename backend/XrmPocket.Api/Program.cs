@@ -1,6 +1,7 @@
 using XrmPocket.Api.Auth;
 using XrmPocket.Api.Configuration;
 using XrmPocket.Api.Connections;
+using XrmPocket.Api.Functions;
 using XrmPocket.Api.Environments;
 using XrmPocket.Api.Mock;
 using XrmPocket.Api.Query;
@@ -17,6 +18,7 @@ builder.Services.AddSingleton<InteractiveAuthService>();
 builder.Services.AddSingleton<ConnectionFactory>();
 builder.Services.AddSingleton<QueryService>();
 builder.Services.AddSingleton<StatementStore>();
+builder.Services.AddSingleton<UserFunctionStore>();
 
 // De web-UI draait in ontwikkeling op de Vite-server (5173) en praat met deze API.
 const string DevCors = "dev-web";
@@ -221,6 +223,22 @@ app.MapPost("/api/query", async (QueryRequest request, QueryService service, Can
     => Results.Ok(await service.ExecuteAsync(request, cancellationToken)));
 
 app.MapToolsEndpoints();
+
+app.MapGet("/api/functions", (UserFunctionStore store) => Results.Ok(new { functions = store.List() }));
+app.MapPut("/api/functions/{name}", (string name, SaveUserFunctionRequest request, UserFunctionStore store) =>
+{
+    try
+    {
+        var saved = store.Save(new UserFunction(name, request.Parameters ?? [], request.Body ?? "", request.Description));
+        return Results.Ok(saved);
+    }
+    catch (ArgumentException ex)
+    {
+        return Results.BadRequest(new { error = ex.Message });
+    }
+});
+app.MapDelete("/api/functions/{name}", (string name, UserFunctionStore store) =>
+    store.Delete(name) ? Results.Ok(new { deleted = name }) : Results.NotFound(new { error = "Functie niet gevonden." }));
 
 app.MapGet("/api/statements", (StatementStore store, string? kind) => Results.Ok(new { statements = store.List(kind ?? "sql") }));
 

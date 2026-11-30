@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   deleteStatement,
+  deleteUserFunction,
+  listFunctions,
+  saveUserFunction,
+  type UserFunction,
   fetchEnvironmentTemplates,
   formatCell,
   getSession,
@@ -81,6 +85,8 @@ function App() {
   const [test, setTest] = useState<ConnectionTestResult | null>(null)
   const [sql, setSql] = useState(() => localStorage.getItem(SQL_STORAGE_KEY) ?? EXAMPLES[0].sql)
   const [globalSettings, setGlobalSettings] = useState<GlobalSettings>(loadGlobalSettings)
+  const [userFunctions, setUserFunctions] = useState<UserFunction[]>([])
+  const [functionDraft, setFunctionDraft] = useState<UserFunction>({ name: '', parameters: ['value'], body: '', description: '' })
   const maxRows = globalSettings.maxRows
 
   function setMaxRows(value: number) {
@@ -111,6 +117,14 @@ function App() {
       setStatements((await listStatements()).statements)
     } catch {
       // Zonder opgeslagen statements werkt de editor gewoon door.
+    }
+  }, [])
+
+  const refreshFunctions = useCallback(async () => {
+    try {
+      setUserFunctions((await listFunctions()).functions)
+    } catch {
+      // Eigen functies zijn optioneel; de rest blijft werken.
     }
   }, [])
 
@@ -156,8 +170,9 @@ function App() {
     if (auth === 'in') {
       void reload()
       void refreshStatements()
+      void refreshFunctions()
     }
-  }, [auth, reload, refreshStatements])
+  }, [auth, reload, refreshStatements, refreshFunctions])
 
   // Terugkeer van de Microsoft-aanmelding: ?auth=ok of ?auth=error&code&message.
   useEffect(() => {
@@ -787,6 +802,91 @@ function App() {
                   ))}
                 </select>
               </label>
+
+              <hr />
+              <h3>Eigen SQL-functies</h3>
+              <p className="hint">Definieer expressiemacro's die ook in loops en UPDATE/SET gebruikt kunnen worden.</p>
+              <label className="field field-inline">
+                <span>Bestaand</span>
+                <select
+                  value={userFunctions.some((item) => item.name === functionDraft.name) ? functionDraft.name : ''}
+                  onChange={(event) => {
+                    const selected = userFunctions.find((item) => item.name === event.target.value)
+                    if (selected) setFunctionDraft(selected)
+                  }}
+                >
+                  <option value="">Nieuwe functie…</option>
+                  {userFunctions.map((item) => <option key={item.name} value={item.name}>{item.name}({item.parameters.join(', ')})</option>)}
+                </select>
+              </label>
+              <div className="form-grid">
+                <label className="field">
+                  <span>Naam</span>
+                  <input
+                    value={functionDraft.name}
+                    placeholder="STRPSYM"
+                    onChange={(event) => setFunctionDraft({ ...functionDraft, name: event.target.value.trim().toUpperCase() })}
+                  />
+                </label>
+                <label className="field">
+                  <span>Parameters</span>
+                  <input
+                    value={functionDraft.parameters.join(', ')}
+                    placeholder="value, suffix"
+                    onChange={(event) => setFunctionDraft({ ...functionDraft, parameters: event.target.value.split(',').map((item) => item.trim()).filter(Boolean) })}
+                  />
+                </label>
+              </div>
+              <label className="field">
+                <span>SQL-expressie</span>
+                <textarea
+                  className="sql-editor plain-editor"
+                  rows={5}
+                  value={functionDraft.body}
+                  onChange={(event) => setFunctionDraft({ ...functionDraft, body: event.target.value })}
+                  placeholder="REPLACE(value, ' ', '')"
+                  spellCheck={false}
+                />
+              </label>
+              <label className="field">
+                <span>Beschrijving</span>
+                <input value={functionDraft.description ?? ''} onChange={(event) => setFunctionDraft({ ...functionDraft, description: event.target.value })} />
+              </label>
+              <div className="tool-actions">
+                <button
+                  className="run"
+                  disabled={!functionDraft.name || !functionDraft.body}
+                  onClick={async () => {
+                    const exists = userFunctions.some((item) => item.name.toUpperCase() === functionDraft.name.toUpperCase())
+                    if (exists && !window.confirm(`Functie '${functionDraft.name}' overschrijven?`)) return
+                    try {
+                      await saveUserFunction(functionDraft)
+                      await refreshFunctions()
+                      setNotice(`Functie '${functionDraft.name}' opgeslagen.`)
+                    } catch (error) {
+                      setFatal(error instanceof Error ? error.message : String(error))
+                    }
+                  }}
+                >
+                  Functie opslaan
+                </button>
+                <button
+                  className="ghost danger"
+                  disabled={!userFunctions.some((item) => item.name.toUpperCase() === functionDraft.name.toUpperCase())}
+                  onClick={async () => {
+                    if (!window.confirm(`Functie '${functionDraft.name}' verwijderen?`)) return
+                    try {
+                      await deleteUserFunction(functionDraft.name)
+                      setFunctionDraft({ name: '', parameters: ['value'], body: '', description: '' })
+                      await refreshFunctions()
+                    } catch (error) {
+                      setFatal(error instanceof Error ? error.message : String(error))
+                    }
+                  }}
+                >
+                  Functie verwijderen
+                </button>
+              </div>
             </div>
           </div>
         </div>
