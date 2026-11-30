@@ -1,10 +1,11 @@
 using System.Text.Json;
 using Microsoft.SqlServer.TransactSql.ScriptDom;
+using Jint;
 
 namespace XrmPocket.Api.Functions;
 
-public sealed record UserFunction(string Name, IReadOnlyList<string> Parameters, string Body, string? Description = null);
-public sealed record SaveUserFunctionRequest(string? Name, List<string>? Parameters, string? Body, string? Description);
+public sealed record UserFunction(string Name, IReadOnlyList<string> Parameters, string Body, string? Description = null, string Language = "sql");
+public sealed record SaveUserFunctionRequest(string? Name, List<string>? Parameters, string? Body, string? Description, string? Language);
 
 public sealed class UserFunctionStore
 {
@@ -35,16 +36,27 @@ public sealed class UserFunctionStore
             throw new ArgumentException("Parameternaam is ongeldig.");
         if (function.Parameters.Distinct(StringComparer.OrdinalIgnoreCase).Count() != function.Parameters.Count)
             throw new ArgumentException("Parameternamen moeten uniek zijn.");
+        var language = string.IsNullOrWhiteSpace(function.Language) ? "sql" : function.Language.ToLowerInvariant();
+        if (language is not ("sql" or "javascript")) throw new ArgumentException("Language moet sql of javascript zijn.");
+        if (function.Parameters.Count > 8) throw new ArgumentException("JavaScript-functies ondersteunen maximaal 8 parameters.");
         if (string.IsNullOrWhiteSpace(function.Body)) throw new ArgumentException("Functiebestanddeel is leeg.");
-        var parser = new TSql170Parser(true, SqlEngineType.All);
-        using var bodyReader = new StringReader("SELECT " + function.Body);
-        parser.Parse(bodyReader, out var errors);
-        if (errors.Count > 0) throw new ArgumentException($"Functiebestanddeel is ongeldig: {errors[0].Message}");
+        if (language == "javascript")
+        {
+            try { new Engine().Execute($"function __xp({string.Join(", ", function.Parameters)}) {{ {function.Body} }}"); }
+            catch (Exception ex) { throw new ArgumentException($"JavaScript-functie is ongeldig: {ex.Message}"); }
+        }
+        else
+        {
+            var parser = new TSql170Parser(true, SqlEngineType.All);
+            using var bodyReader = new StringReader("SELECT " + function.Body);
+            parser.Parse(bodyReader, out var errors);
+            if (errors.Count > 0) throw new ArgumentException($"Functiebestanddeel is ongeldig: {errors[0].Message}");
+        }
 
         lock (_gate)
         {
             var all = List().Where(item => !item.Name.Equals(function.Name, StringComparison.OrdinalIgnoreCase)).ToList();
-            all.Add(function with { Name = function.Name.Trim(), Body = function.Body.Trim() });
+            all.Add(function with { Name = function.Name.Trim(), Body = function.Body.Trim(), Language = language });
             all.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase));
             File.WriteAllText(_path, JsonSerializer.Serialize(all, JsonOptions));
             return all.Single(item => item.Name.Equals(function.Name, StringComparison.OrdinalIgnoreCase));

@@ -326,6 +326,7 @@ export interface UserFunction {
   parameters: string[]
   body: string
   description: string | null
+  language?: 'sql' | 'javascript'
 }
 
 export function listFunctions(): Promise<{ functions: UserFunction[] }> {

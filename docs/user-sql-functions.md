@@ -1,62 +1,88 @@
 # Eigen SQL-functies
 
-Eigen functies zijn lokale SQL-expressiemacro's. Ze worden vóór de veiligheidscontrole en uitvoering door XrmPocket uitgebreid en werken daarom overal waar een scalar SQL-expressie is toegestaan:
+XrmPocket ondersteunt twee soorten eigen functies.
 
-- `SELECT`
-- `UPDATE ... SET`
-- `INSERT ... SELECT`
-- `DECLARE`/`SET`
-- `IF`/`WHILE`
-- cursors
-- geneste eigen functies
+## 1. SQL-expressie
 
-## Definitie
-
-Een functie heeft:
-
-- een naam met letters, cijfers en underscores;
-- één of meer unieke parameternamen;
-- een geldige SQL-expressie als body;
-- optioneel een beschrijving.
-
-Voorbeeld:
+Een SQL-functie wordt vóór uitvoering als macro uitgebreid. Ze werkt in `SELECT`, `UPDATE`, `INSERT`, `SET`, `IF`, `WHILE` en cursors.
 
 ```text
 Naam: STRPSYM
+Taal: SQL-expressie
 Parameters: value
 Body: REPLACE(REPLACE(REPLACE(REPLACE(value, ' ', ''), '.', ''), '-', ''), '/', '')
 ```
 
-Gebruik:
-
 ```sql
 SET @clean = STRPSYM(@enterpriseNumber);
+```
+
+## 2. JavaScript
+
+JavaScript geeft meer vrijheid dan SQL. De body is een echte server-side JavaScript-functiebody.
+
+```text
+Naam: JS_CLEAN
+Taal: JavaScript
+Parameters: value
+Body:
+return String(value ?? '')
+  .replace(/[^A-Za-z0-9]/g, '')
+  .toUpperCase();
+```
+
+```sql
+SELECT name, JS_CLEAN(name) AS cleaned
+FROM account;
 
 UPDATE account
-SET ondernemingsnummer = STRPSYM(ondernemingsnummer)
+SET ondernemingsnummer = JS_CLEAN(ondernemingsnummer)
 WHERE accountid = '00000000-0000-0000-0000-000000000000';
 ```
 
-## Opslag
+JavaScript werkt ook in variabelen en WHILE-loops:
 
-Functies staan lokaal in `~/.config/xrmpocket/functions.json`. Ze worden beheerd via `Instellingen > Eigen SQL-functies`.
-
-## Veiligheid
-
-- De body wordt als SQL-expressie gevalideerd bij opslaan.
-- De bestaande SQL safety-check wordt uitgevoerd na uitbreiding.
-- Parametervervanging gebeurt via de T-SQL AST en verandert tekst in stringliterals niet.
-- Onbekende functies blijven doorlopen naar SQL 4 CDS.
-- Recursie is beperkt tot 16 uitbreidingen.
-- Een fout argumentaantal geeft `function_error`.
-
-## Test op SAV-ACC
-
-Read-only test op beide `SAVACO NV`-accounts:
-
-```text
-SAVACONV
-SAVACONV
+```sql
+WHILE @index < 10
+BEGIN
+  SET @value = JS_CLEAN(@value);
+  SET @index = @index + 1;
+END;
 ```
 
-Een UPDATE met `accountid` `00000000-0000-0000-0000-000000000000` werd uitgevoerd om de functie in een UPDATE-context te testen; 0 records werden gewijzigd.
+Parameters worden in dezelfde volgorde doorgegeven:
+
+```text
+Naam: JOIN3
+Parameters: value, left, right
+Body: return String(left) + ':' + String(value) + ':' + String(right);
+```
+
+```sql
+SELECT JOIN3('middle', 'left', 'right'); -- left:middle:right
+```
+
+## Beperkingen en veiligheid
+
+- Maximaal 8 parameters.
+- Eén JavaScript-uitvoering krijgt maximaal 2 seconden en 10.000 statements.
+- De JavaScript-runtime heeft geen browser-DOM, geen jQuery en geen netwerk-/bestandstoegang. jQuery is een DOM-bibliotheek en is niet geschikt voor dataproc​essing.
+- JavaScript-resultaten moeten string of `null` zijn in de eerste versie.
+- De body wordt syntactisch gevalideerd bij opslaan.
+- Recursie is beperkt tot 16 uitbreidingen voor SQL-macro's.
+- De bestaande SQL safety-check blijft actief na uitbreiding.
+- Als JavaScript-functies aanwezig zijn, schakelt die query de TDS-endpoint uit en gebruikt SQL 4 CDS de lokale expression-engine. De normale TDS-route blijft voor queries zonder JavaScript-functies.
+
+## Opslag
+
+Functies staan lokaal in `~/.config/xrmpocket/functions.json` en worden beheerd via **Instellingen > Eigen SQL-functies**.
+
+## Test op SAV-TEST
+
+Getest op 2026-11-30:
+
+- `JS_CLEAN('hello-js')` → `HELLOJS`
+- 3 iteraties in `WHILE` → `SAVTEST42`
+- 3 parameters → `left:middle:right`
+- 5 accountnamen via `JS_CLEAN(name)` → correcte transformatie
+- UPDATE met niet-bestaande GUID → 0 records gewijzigd

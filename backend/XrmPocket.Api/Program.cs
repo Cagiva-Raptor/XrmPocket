@@ -229,7 +229,7 @@ app.MapPut("/api/functions/{name}", (string name, SaveUserFunctionRequest reques
 {
     try
     {
-        var saved = store.Save(new UserFunction(name, request.Parameters ?? [], request.Body ?? "", request.Description));
+        var saved = store.Save(new UserFunction(name, request.Parameters ?? [], request.Body ?? "", request.Description, request.Language ?? "sql"));
         return Results.Ok(saved);
     }
     catch (ArgumentException ex)

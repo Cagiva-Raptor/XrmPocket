@@ -4,6 +4,28 @@ namespace XrmPocket.Api.Functions;
 
 internal static class UserFunctionExpander
 {
+    public static bool Contains(string sql, IReadOnlyCollection<string> names)
+    {
+        if (names.Count == 0) return false;
+        var parser = new TSql170Parser(true, SqlEngineType.All);
+        using var reader = new StringReader(sql);
+        var script = parser.Parse(reader, out var errors);
+        if (errors.Count > 0) return false;
+        var visitor = new NameVisitor(names.ToHashSet(StringComparer.OrdinalIgnoreCase));
+        script.Accept(visitor);
+        return visitor.Found;
+    }
+
+    private sealed class NameVisitor(HashSet<string> names) : TSqlFragmentVisitor
+    {
+        public bool Found { get; private set; }
+        public override void ExplicitVisit(FunctionCall node)
+        {
+            if (names.Contains(node.FunctionName?.Value ?? "")) Found = true;
+            base.ExplicitVisit(node);
+        }
+    }
+
     private const int MaxDepth = 16;
 
     public static string Expand(string sql, IReadOnlyList<UserFunction> functions)

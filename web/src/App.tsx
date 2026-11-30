@@ -86,7 +86,7 @@ function App() {
   const [sql, setSql] = useState(() => localStorage.getItem(SQL_STORAGE_KEY) ?? EXAMPLES[0].sql)
   const [globalSettings, setGlobalSettings] = useState<GlobalSettings>(loadGlobalSettings)
   const [userFunctions, setUserFunctions] = useState<UserFunction[]>([])
-  const [functionDraft, setFunctionDraft] = useState<UserFunction>({ name: '', parameters: ['value'], body: '', description: '' })
+  const [functionDraft, setFunctionDraft] = useState<UserFunction>({ name: '', parameters: ['value'], body: '', description: '', language: 'sql' })
   const maxRows = globalSettings.maxRows
 
   function setMaxRows(value: number) {
@@ -816,7 +816,7 @@ function App() {
                   }}
                 >
                   <option value="">Nieuwe functie…</option>
-                  {userFunctions.map((item) => <option key={item.name} value={item.name}>{item.name}({item.parameters.join(', ')})</option>)}
+                  {userFunctions.map((item) => <option key={item.name} value={item.name}>{item.name}({item.parameters.join(', ')}) [{item.language ?? 'sql'}]</option>)}
                 </select>
               </label>
               <div className="form-grid">
@@ -829,6 +829,13 @@ function App() {
                   />
                 </label>
                 <label className="field">
+                  <span>Taal</span>
+                  <select value={functionDraft.language ?? 'sql'} onChange={(event) => setFunctionDraft({ ...functionDraft, language: event.target.value as 'sql' | 'javascript' })}>
+                    <option value="sql">SQL-expressie</option>
+                    <option value="javascript">JavaScript</option>
+                  </select>
+                </label>
+                <label className="field">
                   <span>Parameters</span>
                   <input
                     value={functionDraft.parameters.join(', ')}
@@ -838,13 +845,13 @@ function App() {
                 </label>
               </div>
               <label className="field">
-                <span>SQL-expressie</span>
+                <span>{functionDraft.language === 'javascript' ? 'JavaScript-body' : 'SQL-expressie'}</span>
                 <textarea
                   className="sql-editor plain-editor"
                   rows={5}
                   value={functionDraft.body}
                   onChange={(event) => setFunctionDraft({ ...functionDraft, body: event.target.value })}
-                  placeholder="REPLACE(value, ' ', '')"
+                  placeholder={functionDraft.language === 'javascript' ? "return String(value ?? '').trim();" : "REPLACE(value, ' ', '')"}
                   spellCheck={false}
                 />
               </label>
@@ -877,7 +884,7 @@ function App() {
                     if (!window.confirm(`Functie '${functionDraft.name}' verwijderen?`)) return
                     try {
                       await deleteUserFunction(functionDraft.name)
-                      setFunctionDraft({ name: '', parameters: ['value'], body: '', description: '' })
+                      setFunctionDraft({ name: '', parameters: ['value'], body: '', description: '', language: 'sql' })
                       await refreshFunctions()
                     } catch (error) {
                       setFatal(error instanceof Error ? error.message : String(error))

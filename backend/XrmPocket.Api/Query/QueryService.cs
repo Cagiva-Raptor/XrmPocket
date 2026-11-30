@@ -46,9 +46,16 @@ public sealed class QueryService
         if (string.IsNullOrEmpty(sql))
             return Fail(null, null, new QueryError("empty_sql", "De query is leeg.", "Typ een SELECT-statement en probeer opnieuw."));
 
+        var definitions = _functions.List();
+        var javascriptFunctionNames = definitions
+            .Where(function => string.Equals(function.Language, "javascript", StringComparison.OrdinalIgnoreCase))
+            .Select(function => function.Name)
+            .ToList();
+        var usesJavascript = UserFunctionExpander.Contains(sql, javascriptFunctionNames);
         try
         {
-            sql = UserFunctionExpander.Expand(sql, _functions.List());
+            JavascriptSqlFunctionPatch.Install();
+            sql = UserFunctionExpander.Expand(sql, definitions.Where(function => !string.Equals(function.Language, "javascript", StringComparison.OrdinalIgnoreCase)).ToList());
         }
         catch (FunctionExpansionException ex)
         {
@@ -91,6 +98,7 @@ public sealed class QueryService
 
         try
         {
+            using var javascriptFunctions = JavascriptFunctionRegistry.Push(definitions);
             var dataSource = _factory.CreateDataSource(profile);
             var dataSources = new Dictionary<string, DataSource>(StringComparer.OrdinalIgnoreCase)
             {
@@ -98,6 +106,8 @@ public sealed class QueryService
             };
 
             using var connection = new Sql4CdsConnection(dataSources);
+            if (usesJavascript)
+                connection.UseTDSEndpoint = false;
             using var command = connection.CreateCommand();
             command.CommandText = CollationCompatibility.Normalize(sql);
             command.CommandTimeout = profile.TimeoutSeconds;

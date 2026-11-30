@@ -12,6 +12,8 @@
     <!-- SQL 4 CDS-engine (MIT, Mark Carrington): SQL naar FetchXML + uitvoering, inprocess. -->
     <PackageReference Include="MarkMpn.Sql4Cds.Engine" Version="10.5.1" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="11.0.0" />
+    <PackageReference Include="Jint" Version="4.18.2" />
+    <PackageReference Include="Lib.Harmony" Version="2.4.3" />
   </ItemGroup>
 
 </Project>
