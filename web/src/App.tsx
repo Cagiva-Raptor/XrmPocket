@@ -2,10 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   deleteStatement,
   deleteUserFunction,
+  exportXlsx,
   listFunctions,
   saveUserFunction,
   type UserFunction,
-  fetchEnvironmentTemplates,
   formatCell,
   getSession,
   listConnections,
@@ -17,17 +17,22 @@ import {
   type SavedStatement,
   testConnection,
   type ConnectionTestResult,
-  type EnvironmentTemplate,
   type QueryResponse,
   type SavedConnection,
 } from './api'
 import { SqlEditor, type SqlEditorHandle } from './SqlEditor'
+import { SqlAiPanel } from './SqlAiPanel'
+import { SqlAiSettings } from './SqlAiSettings'
+import { UserAdmin } from './UserAdmin'
+import { VariablesOverview } from './VariablesOverview'
 import { Tools, TOOL_TABS, type ToolId } from './Tools'
+import { ApprovalBell } from './ApprovalAlert'
 import { LoginScreen } from './Login'
 import { ConnectionManager } from './ConnectionManager'
 import { ConnectionTestSummary } from './ConnectionTestSummary'
 import { loadGlobalSettings, saveGlobalSettings, type GlobalSettings } from './settings'
 import { formatIdList } from './idList'
+import { executionText, withEditorPosition } from './sqlErrorLocation'
 import './App.css'
 
 const SQL_STORAGE_KEY = 'xrmpocket.sql'
@@ -37,6 +42,45 @@ const VIM_STORAGE_KEY = 'xrmpocket.vim'
 const THEME_STORAGE_KEY = 'xrmpocket.theme'
 const VIEW_STORAGE_KEY = 'xrmpocket.view'
 const SHOW_EXAMPLES_KEY = 'xrmpocket.showExamples'
+
+const GUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const LOOKUP_ENTITY: Record<string, string> = {
+  ownerid: 'systemuser',
+  createdby: 'systemuser',
+  modifiedby: 'systemuser',
+  primarycontactid: 'contact',
+  parentaccountid: 'account',
+  masterid: 'account',
+  owningbusinessunit: 'businessunit',
+  owninguser: 'systemuser',
+  owningteam: 'team',
+}
+
+function variableEntities(sql: string): Map<string, string> {
+  const entities = new Map<string, string>()
+  const pattern = /(?:SET|DECLARE)\s+@(\w+)(?:\s+AS\s+\w+(?:\(\d+\))?)?\s*=\s*\(\s*SELECT\s+(?:TOP\s+\d+\s+)?(?:\w+\.)?(\w+)\s+FROM\s+(\w+)/gi
+  for (const match of sql.matchAll(pattern)) {
+    if (match[2].toLowerCase().endsWith('id')) entities.set(match[1].toLowerCase(), match[3].toLowerCase())
+  }
+  for (const match of sql.matchAll(/SELECT\s+@(\w+)\s+AS\s+'([^']+)'/gi)) {
+    const entity = entities.get(match[1].toLowerCase())
+    if (entity) entities.set(match[2].toLowerCase(), entity)
+  }
+  return entities
+}
+
+function resultRecordLink(orgUrl: string | null, column: string, value: unknown, entities: Map<string, string> = new Map()): string | null {
+  if (!orgUrl || typeof value !== 'string' || !GUID_PATTERN.test(value)) return null
+  const key = column.toLowerCase()
+  const base = `${orgUrl.replace(/\/+$/, '')}/main.aspx?pagetype=entityrecord`
+  const variableEntity = entities.get(key) ?? (key.startsWith('@') ? entities.get(key.slice(1)) : undefined)
+  if (variableEntity) return `${base}&etn=${encodeURIComponent(variableEntity)}&id=${encodeURIComponent(value)}`
+  if (key.startsWith('@') || !/^[a-z][a-z0-9_]*$/.test(key)) return null
+  const inferred = key.match(/(?:^|_)([a-z][a-z0-9_]*)id$/)?.[1]
+  const entity = LOOKUP_ENTITY[key] ?? inferred ?? (key.endsWith('id') && !key.includes('_') ? key.slice(0, -2) : null)
+  if (!entity || entity.length < 3) return null
+  return `${base}&etn=${encodeURIComponent(entity)}&id=${encodeURIComponent(value)}`
+}
 
 const EXAMPLES: { label: string; sql: string }[] = [
   {
@@ -59,12 +103,31 @@ const EXAMPLES: { label: string; sql: string }[] = [
 
 function App() {
   const [connections, setConnections] = useState<SavedConnection[]>([])
-  const [templates, setTemplates] = useState<EnvironmentTemplate[]>([])
   const [connectionId, setConnectionId] = useState(() => localStorage.getItem(CONNECTION_STORAGE_KEY) ?? '')
   const [redirectUri, setRedirectUri] = useState('')
   const [notice, setNotice] = useState<string | null>(null)
+  useEffect(() => {
+    if (!notice) return
+    const timer = setTimeout(() => setNotice(null), 60000)
+    return () => clearTimeout(timer)
+  }, [notice])
   const [managerOpen, setManagerOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [globalSettingsTab, setGlobalSettingsTab] = useState<'algemeen' | 'ai' | 'gebruikers'>('algemeen')
+  const [permissions, setPermissions] = useState<string[]>([])
+  const [currentUser, setCurrentUser] = useState<string | null>(null)
+  const [sqlSettingsOpen, setSqlSettingsOpen] = useState(false)
+  const [aiConfigurationVersion, setAiConfigurationVersion] = useState(0)
+  const [aiContext, setAiContext] = useState<{ sql: string; error: string | null } | null>(null)
+  const [aiClosing, setAiClosing] = useState(false)
+
+  function closeAi() {
+    setAiClosing(true)
+    window.setTimeout(() => {
+      setAiContext(null)
+      setAiClosing(false)
+    }, 200)
+  }
   const [toolSettingsOpen, setToolSettingsOpen] = useState(false)
   const [xlsOpen, setXlsOpen] = useState(false)
   const [xlsText, setXlsText] = useState('')
@@ -110,6 +173,13 @@ function App() {
   }, [theme])
   const [statements, setStatements] = useState<SavedStatement[]>([])
   const [selectedStatement, setSelectedStatement] = useState('')
+  const [statementSearch, setStatementSearch] = useState('')
+  const [searchOpen, setSearchOpen] = useState(false)
+  const searchResults = useMemo(() => {
+    const query = statementSearch.trim().toLowerCase()
+    if (!query) return statements
+    return statements.filter((item) => item.name.toLowerCase().includes(query) || item.sql.toLowerCase().includes(query))
+  }, [statements, statementSearch])
   const [showExamples, setShowExamples] = useState(() => localStorage.getItem(SHOW_EXAMPLES_KEY) !== '0')
 
   const refreshStatements = useCallback(async () => {
@@ -130,9 +200,8 @@ function App() {
 
   const reload = useCallback(async () => {
     try {
-      const [list, environmentTemplates] = await Promise.all([listConnections(), fetchEnvironmentTemplates()])
+      const list = await listConnections()
       setConnections(list.connections)
-      setTemplates(environmentTemplates)
       setRedirectUri(list.interactiveRedirectUri)
 
       const stored = localStorage.getItem(CONNECTION_STORAGE_KEY)
@@ -155,6 +224,8 @@ function App() {
     void getSession()
       .then((session) => {
         setPasswordConfigured(session.passwordConfigured)
+        setPermissions(session.permissions ?? [])
+        setCurrentUser(session.username ?? null)
         setAuth(session.authenticated ? 'in' : 'out')
       })
       .catch(() => setAuth('out'))
@@ -275,17 +346,21 @@ function App() {
   async function handleRun(dryRun = false) {
     if (loading) return
 
-    const selected = editorRef.current?.getSelectedText().trim() ?? ''
-    const statement = selected || sql
+    const execution = editorRef.current?.getExecution() ?? executionText(sql, 0, 0)
+    const statement = execution.sql
+    editorRef.current?.clearError()
     const controller = new AbortController()
 
     runController.current = controller
     setRunning(true)
     setLoading(true)
     setFatal(null)
+    setResponse(null)
 
     try {
-      setResponse(await runQuery(statement, connectionId || null, maxRows, dryRun, controller.signal))
+      const result = await runQuery(statement, connectionId || null, maxRows, dryRun, controller.signal)
+      setResponse(result.error ? { ...result, error: withEditorPosition(result.error, execution) } : result)
+      if (result.error) editorRef.current?.showError(result.error, execution)
     } catch (error) {
       if (controller.signal.aborted) setNotice('Uitvoering gestopt.')
       else setFatal(error instanceof Error ? error.message : String(error))
@@ -320,6 +395,10 @@ function App() {
         passwordConfigured={passwordConfigured}
         onLoggedIn={() => {
           setFatal(null)
+          void getSession().then((session) => {
+            setPermissions(session.permissions ?? [])
+            setCurrentUser(session.username ?? null)
+          })
           setAuth('in')
         }}
       />
@@ -354,6 +433,21 @@ function App() {
             </select>
           </label>
 
+          {(permissions.includes('prt-approve') || permissions.includes('admin')) && <ApprovalBell onOpen={() => setView('prt')} />}
+
+          <button
+            className="ghost icon-button"
+            onClick={() => setManagerOpen(true)}
+            disabled={loading}
+            aria-label={visibleConnections.find((item) => item.id === connectionId)?.name ?? 'Verbindingen'}
+            title={visibleConnections.find((item) => item.id === connectionId)?.name ?? 'Verbindingen'}
+          >
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <ellipse cx="12" cy="5" rx="8" ry="3" />
+              <path d="M4 5v6c0 1.66 3.58 3 8 3s8-1.34 8-3V5M4 11v6c0 1.66 3.58 3 8 3s8-1.34 8-3v-6" />
+            </svg>
+          </button>
+
           <button
             className="ghost icon-button"
             onClick={() => setTheme((current) => (current === 'dark' ? 'light' : 'dark'))}
@@ -385,10 +479,6 @@ function App() {
             </svg>
           </button>
 
-          <button className="ghost" onClick={() => setManagerOpen(true)} disabled={loading}>
-            Verbindingen…
-          </button>
-
           <button
             className="ghost"
             onClick={() => {
@@ -417,7 +507,13 @@ function App() {
       )}
 
       {fatal && <p className="notice error">{fatal}</p>}
-      {notice && <p className="notice">{notice}</p>}
+      {notice && (
+        <p className="notice notice-dismissable">
+          <span>{notice}</span>
+          <button type="button" className="notice-close" aria-label="Sluiten" onClick={() => setNotice(null)}>×</button>
+        </p>
+      )}
+
 
       <nav className="view-tabs" role="tablist">
         <button className={view === 'sql' ? 'tool-tab active' : 'tool-tab'} onClick={() => setView('sql')}>
@@ -436,8 +532,8 @@ function App() {
         {(view === 'sql' || view === 'fetchxml') && (
         <button
           className="ghost icon-button settings-tab"
-          onClick={() => (view === 'sql' ? setSettingsOpen(true) : setToolSettingsOpen(true))}
-          aria-label="Instellingen"
+          onClick={() => (view === 'sql' ? setSqlSettingsOpen(true) : setToolSettingsOpen(true))}
+          aria-label={view === 'sql' ? 'SQL-instellingen' : 'Gereedschapsinstellingen'}
           title={view === 'sql' ? 'Instellingen SQL' : 'Instellingen van dit gereedschap'}
         >
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -497,6 +593,9 @@ function App() {
                 if (saved) {
                   setSql(saved.sql)
                   editorRef.current?.focus()
+                } else if (event.target.value === '') {
+                  setSql('')
+                  editorRef.current?.focus()
                 }
               }}
             >
@@ -508,6 +607,20 @@ function App() {
               ))}
             </select>
           </label>
+          <button
+            className="ghost icon-button"
+            onClick={() => {
+              setStatementSearch('')
+              setSearchOpen(true)
+            }}
+            title="Zoeken op naam of inhoud"
+            aria-label="Zoeken op naam of inhoud"
+          >
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <circle cx="11" cy="11" r="7" />
+              <path d="M21 21l-4.35-4.35" />
+            </svg>
+          </button>
           <div className="icon-group">
             <input
               ref={sqlFileRef}
@@ -562,8 +675,16 @@ function App() {
 
 
           <div className="icon-group end">
+            <button
+              className="ghost icon-button"
+              title="AI-assistent"
+              aria-label="AI-assistent"
+              onClick={() => setAiContext({ sql: editorRef.current?.getExecution().sql ?? sql, error: response?.error?.message ?? null })}
+            >
+              <img src={theme === 'dark' ? '/ai-dark.png' : '/ai-light.png'} width={24} height={24} alt="" aria-hidden="true" />
+            </button>
             <button className="ghost xls-button" onClick={() => setXlsOpen(true)} title="Excel-ID's omzetten naar SQL">
-              XLS ID 2 SQL
+              XLS 2 SQL
             </button>
             <button
               className="ghost icon-button"
@@ -603,9 +724,20 @@ function App() {
           onRun={() => void handleRun()}
           vimMode={vimMode}
           dark={theme === 'dark'}
+          connectionId={connection?.id ?? null}
         />
         <p className="meta editor-stats">{sql.split(/\r?\n/).length} regels · {sql.length.toLocaleString('nl-BE')} tekens</p>
+        <VariablesOverview sql={sql} />
       </section>
+
+      {aiContext && (
+        <>
+          <div className={`ai-drawer-scrim${aiClosing ? ' closing' : ''}`} onClick={closeAi} />
+          <aside className={`ai-drawer${aiClosing ? ' closing' : ''}`} aria-label="AI-assistent">
+            <SqlAiPanel sql={aiContext.sql} error={aiContext.error} onClose={closeAi} onOpenSettings={() => setSettingsOpen(true)} configurationVersion={aiConfigurationVersion} theme={theme} />
+          </aside>
+        </>
+      )}
 
       <section className="results">
         <div className="results-head">
@@ -640,15 +772,38 @@ function App() {
         {response?.ok && response.resultSets.map((result, resultIndex) => (
           <div className="result-set" key={resultIndex}>
             {response.resultSets.length > 1 && <h3 className="result-label">Resultaat {resultIndex + 1}</h3>}
+            <div className="result-actions">
+              <button
+                type="button"
+                className="ghost small"
+                title="Exporteer dit resultaat naar Excel"
+                onClick={() => {
+                  const entities = variableEntities(sql)
+                  const links = result.rows.map((row) =>
+                    row.map((cell, index) =>
+                      resultRecordLink(connection?.url ?? null, result.columns[index]?.name ?? '', cell, entities)
+                      ?? (typeof cell === 'string' && /^https?:\/\//i.test(cell) ? cell : null),
+                    ),
+                  )
+                  exportXlsx(
+                    result.columns.map((column, index) => column.name || `Expressie ${index + 1}`),
+                    result.rows,
+                    `resultaat-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}`,
+                    links,
+                  ).catch((err) => setNotice(err instanceof Error ? err.message : String(err)))
+                }}
+              >
+                Exporteer XLSX
+              </button>
+            </div>
             <div className="grid-wrap">
               <table>
                 <thead>
                   <tr>
                     <th className="row-number">#</th>
-                    {result.columns.map((column) => (
-                      <th key={column.name} title={column.type}>
-                        {column.name}
-                        <span className="type">{column.type}</span>
+                    {result.columns.map((column, columnIndex) => (
+                      <th key={columnIndex} title={column.type}>
+                        {column.name || `Expressie ${columnIndex + 1}`}
                       </th>
                     ))}
                   </tr>
@@ -657,14 +812,18 @@ function App() {
                   {result.rows.map((row, rowIndex) => (
                     <tr key={rowIndex}>
                       <td className="row-number">{rowIndex + 1}</td>
-                      {row.map((cell, cellIndex) => (
-                        <td
-                          key={cellIndex}
-                          className={cell === null ? 'cell-null' : typeof cell === 'number' ? 'cell-number' : undefined}
-                        >
-                          {formatCell(cell)}
-                        </td>
-                      ))}
+                      {row.map((cell, cellIndex) => {
+                        const link = resultRecordLink(connection?.url ?? null, result.columns[cellIndex]?.name ?? '', cell, variableEntities(sql))
+                          ?? (typeof cell === 'string' && /^https?:\/\//i.test(cell) ? cell : null)
+                        return (
+                          <td
+                            key={cellIndex}
+                            className={cell === null ? 'cell-null' : typeof cell === 'number' ? 'cell-number' : undefined}
+                          >
+                            {link ? <a href={link} target="_blank" rel="noreferrer">{formatCell(cell)}</a> : formatCell(cell)}
+                          </td>
+                        )
+                      })}
                     </tr>
                   ))}
                 </tbody>
@@ -692,7 +851,6 @@ function App() {
       <ConnectionManager
         open={managerOpen}
         connections={connections}
-        templates={templates}
         redirectUri={redirectUri}
         onClose={() => setManagerOpen(false)}
         onChanged={() => void reload()}
@@ -714,11 +872,11 @@ function App() {
                   disabled={!xlsText.trim()}
                   onClick={() => {
                     const result = formatIdList(xlsText)
-                    setXlsInvalid(result.invalid)
-                    if (result.invalid.length > 0) return
+                    setXlsInvalid(result.nonGuid)
                     editorRef.current?.insertText(result.text)
                     setXlsText('')
                     setXlsOpen(false)
+                    if (result.nonGuid.length > 0) setNotice(`Let op: niet-GUID waarden zijn als tekst ingevoegd: ${result.nonGuid.join(', ')}`)
                   }}
                 >
                   Invoegen in SQL
@@ -738,23 +896,80 @@ function App() {
                 {xlsText.length > 200000 ? ' · te lang voor één SQL-query (max. 200.000 tekens)' : ''}
               </p>
               {xlsInvalid.length > 0 && (
-                <p className="notice error">Deze waarden zijn geen GUID en zijn overgeslagen: {xlsInvalid.join(', ')}</p>
+                <p className="notice">Let op: niet-GUID waarden worden als tekst ingevoegd: {xlsInvalid.join(', ')}</p>
               )}
             </div>
           </div>
         </div>
       )}
 
+      {searchOpen && (
+        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Opgeslagen SQL zoeken" onClick={() => setSearchOpen(false)}>
+          <div className="modal statement-search-modal" onClick={(event) => event.stopPropagation()}>
+            <div className="modal-head">
+              <h2>Opgeslagen SQL zoeken</h2>
+              <button className="ghost small" onClick={() => setSearchOpen(false)}>Sluiten</button>
+            </div>
+            <div className="modal-body">
+              <input
+                className="statement-search-input"
+                type="search"
+                autoFocus
+                placeholder="Zoek op naam of in de SQL…"
+                value={statementSearch}
+                onChange={(event) => setStatementSearch(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Escape') setSearchOpen(false)
+                  if (event.key === 'Enter' && searchResults.length > 0) {
+                    const first = searchResults[0]
+                    setSelectedStatement(first.id)
+                    setSql(first.sql)
+                    setSearchOpen(false)
+                    editorRef.current?.focus()
+                  }
+                }}
+              />
+              <p className="meta">{searchResults.length} resultaat{searchResults.length === 1 ? '' : 'en'}</p>
+              <ul className="statement-search-results">
+                {searchResults.map((item) => (
+                  <li key={item.id}>
+                    <button
+                      type="button"
+                      className="ghost statement-search-result"
+                      onClick={() => {
+                        setSelectedStatement(item.id)
+                        setSql(item.sql)
+                        setSearchOpen(false)
+                        editorRef.current?.focus()
+                      }}
+                    >
+                      <strong>{item.name}</strong>
+                      <span className="meta">{item.sql.replace(/\s+/g, ' ').slice(0, 140)}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </div>
+        </div>
+      )}
+
       {settingsOpen && (
-        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Instellingen">
+        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Globale instellingen">
           <div className="modal">
             <div className="modal-head">
-              <h2>Instellingen</h2>
+              <h2>Globale instellingen</h2>
               <button className="ghost small" onClick={() => setSettingsOpen(false)}>
                 Sluiten
               </button>
             </div>
+            <div className="modal-tabs" role="tablist" aria-label="Globale instellingen">
+              <button role="tab" aria-selected={globalSettingsTab === 'algemeen'} className={globalSettingsTab === 'algemeen' ? 'run small' : 'ghost small'} onClick={() => setGlobalSettingsTab('algemeen')}>Algemeen</button>
+              <button role="tab" aria-selected={globalSettingsTab === 'ai'} className={globalSettingsTab === 'ai' ? 'run small' : 'ghost small'} onClick={() => setGlobalSettingsTab('ai')}>AI-assistent</button>
+              {permissions.includes('admin') && <button role="tab" aria-selected={globalSettingsTab === 'gebruikers'} className={globalSettingsTab === 'gebruikers' ? 'run small' : 'ghost small'} onClick={() => setGlobalSettingsTab('gebruikers')}>Gebruikers</button>}
+            </div>
             <div className="modal-body">
+              {globalSettingsTab === 'algemeen' && <>
               <label className="field field-inline">
                 <input
                   type="checkbox"
@@ -767,18 +982,6 @@ function App() {
               {!hasRealConnections && (
                 <p className="hint">Voeg eerst een echte verbinding toe om de demo uit te zetten.</p>
               )}
-
-              <label className="field field-inline">
-                <input
-                  type="checkbox"
-                  checked={vimMode}
-                  onChange={(event) => {
-                    setVimMode(event.target.checked)
-                    localStorage.setItem(VIM_STORAGE_KEY, event.target.checked ? '1' : '0')
-                  }}
-                />
-                <span>VIM-modus in de SQL-editor</span>
-              </label>
 
               <label className="field field-inline">
                 <input
@@ -802,7 +1005,30 @@ function App() {
                   ))}
                 </select>
               </label>
+              </>}
+              {globalSettingsTab === 'ai' && <SqlAiSettings onSaved={() => setAiConfigurationVersion(version => version + 1)} />}
+              {globalSettingsTab === 'gebruikers' && permissions.includes('admin') && <UserAdmin currentUser={currentUser} />}
+            </div>
+          </div>
 
+        </div>
+      )}
+
+      {sqlSettingsOpen && (
+        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="SQL-instellingen">
+          <div className="modal">
+            <div className="modal-head">
+              <h2>SQL-instellingen</h2>
+              <button className="ghost small" onClick={() => setSqlSettingsOpen(false)}>Sluiten</button>
+            </div>
+            <div className="modal-body">
+              <label className="field field-inline">
+                <input type="checkbox" checked={vimMode} onChange={event => {
+                  setVimMode(event.target.checked)
+                  localStorage.setItem(VIM_STORAGE_KEY, event.target.checked ? '1' : '0')
+                }} />
+                <span>VIM-modus in de SQL-editor</span>
+              </label>
               <hr />
               <h3>Eigen SQL-functies</h3>
               <p className="hint">Definieer expressiemacro's die ook in loops en UPDATE/SET gebruikt kunnen worden.</p>

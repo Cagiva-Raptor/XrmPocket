@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { PluginRegistration } from './PluginRegistration'
 import {
   deleteStatement,
   fetchEntities,
@@ -20,13 +21,14 @@ import {
   type ToolUser,
 } from './api'
 
-export type ToolId = 'fetchxml' | 'ribbon' | 'transporter' | 'security'
+export type ToolId = 'fetchxml' | 'ribbon' | 'transporter' | 'security' | 'prt'
 
 export const TOOL_TABS: { id: ToolId; label: string }[] = [
   { id: 'fetchxml', label: 'FetchXML Builder' },
   { id: 'ribbon', label: 'Ribbon Workbench' },
   { id: 'transporter', label: 'Data Transporter' },
   { id: 'security', label: 'User Security Manager' },
+  { id: 'prt', label: 'Plugin Registration' },
 ]
 
 const FETCH_EXAMPLE = `<fetch top="50">
@@ -100,6 +102,7 @@ export function Tools({
       {tool === 'ribbon' && <RibbonViewer connectionId={connectionId} />}
       {tool === 'transporter' && <DataTransporter connectionId={connectionId} />}
       {tool === 'security' && <UserSecurity connectionId={connectionId} maxRows={maxRows} />}
+      {tool === 'prt' && <PluginRegistration connectionId={connectionId} maxRows={maxRows} />}
 
       {settingsOpen && (
         <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label={`Instellingen ${toolLabel}`}>
@@ -737,8 +740,11 @@ function RoleTable({
 const GUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 function recordLink(orgUrl: string | null, entity: string | null, column: string, cell: CellValue): string | null {
-  if (!orgUrl || !entity || column !== `${entity}id` || typeof cell !== 'string' || !GUID_PATTERN.test(cell)) return null
-  return `${orgUrl.replace(/\/+$/, '')}/main.aspx?etn=${encodeURIComponent(entity)}&id=${cell}&pagetype=entityrecord`
+  if (!orgUrl || typeof cell !== 'string' || !GUID_PATTERN.test(cell)) return null
+  const isPrimaryId = entity !== null && column === `${entity}id`
+  const base = `${orgUrl.replace(/\/+$/, '')}/main.aspx?pagetype=entityrecord`
+  const entityParameter = isPrimaryId ? `&etn=${encodeURIComponent(entity)}` : ''
+  return `${base}${entityParameter}&id=${encodeURIComponent(cell)}`
 }
 
 function SimpleGrid({
@@ -757,8 +763,8 @@ function SimpleGrid({
       <table className="grid">
         <thead>
           <tr>
-            {columns.map((column) => (
-              <th key={column}>{column}</th>
+            {columns.map((column, columnIndex) => (
+              <th key={columnIndex}>{column || `Expressie ${columnIndex + 1}`}</th>
             ))}
           </tr>
         </thead>

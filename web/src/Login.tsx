@@ -7,6 +7,7 @@ interface Props {
 }
 
 export function LoginScreen({ passwordConfigured, onLoggedIn }: Props) {
+  const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -19,7 +20,7 @@ export function LoginScreen({ passwordConfigured, onLoggedIn }: Props) {
     setError(null)
 
     try {
-      await login(password)
+      await login(password, username.trim())
       setPassword('')
       onLoggedIn()
     } catch (err) {
@@ -46,6 +47,15 @@ export function LoginScreen({ passwordConfigured, onLoggedIn }: Props) {
           </p>
         ) : (
           <form onSubmit={(event) => void submit(event)}>
+            <label className="field">
+              <span>Gebruikersnaam</span>
+              <input
+                autoComplete="username"
+                placeholder="admin"
+                value={username}
+                onChange={(event) => setUsername(event.target.value)}
+              />
+            </label>
             <label className="field">
               <span>Wachtwoord</span>
               <input

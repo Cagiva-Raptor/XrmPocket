@@ -9,16 +9,15 @@ import {
   testConnection,
   type ConnectionInput,
   type ConnectionTestResult,
-  type EnvironmentTemplate,
   type Highlight,
   type SavedConnection,
 } from './api'
 import { ConnectionTestSummary } from './ConnectionTestSummary'
+import { applyConnectionProfile, CONNECTION_PROFILES } from './connectionProfiles'
 
 interface Props {
   open: boolean
   connections: SavedConnection[]
-  templates: EnvironmentTemplate[]
   redirectUri: string
   onClose: () => void
   onChanged: () => void
@@ -29,7 +28,7 @@ const EMPTY_FORM: ConnectionInput = {
   kind: 'dataverse',
   authType: 'app-only',
   environment: 'test',
-  url: 'https://operations-sav-test.crm4.dynamics.com/',
+  url: '',
   tenantId: null,
   clientId: null,
   timeoutSeconds: 120,
@@ -42,7 +41,7 @@ const EMPTY_FORM: ConnectionInput = {
  * verwijderen. Het client secret gaat als losse stap naar de backend (nooit in de
  * verbinding zelf).
  */
-export function ConnectionManager({ open, connections, templates, redirectUri, onClose, onChanged }: Props) {
+export function ConnectionManager({ open, connections, redirectUri, onClose, onChanged }: Props) {
   const [form, setForm] = useState<ConnectionInput>(EMPTY_FORM)
   const [editing, setEditing] = useState<string | null>(null)
   const [secret, setSecret] = useState('')
@@ -78,7 +77,9 @@ export function ConnectionManager({ open, connections, templates, redirectUri, o
       name: connection.name,
       kind: connection.kind,
       authType: connection.authType,
-      environment: connection.environment,
+      environment: CONNECTION_PROFILES.some(profile => profile.id === connection.environment)
+        ? connection.environment
+        : CONNECTION_PROFILES.some(profile => profile.id === connection.highlight) ? connection.highlight : 'custom',
       url: connection.url,
       tenantId: connection.tenantId,
       clientId: connection.clientId,
@@ -88,19 +89,6 @@ export function ConnectionManager({ open, connections, templates, redirectUri, o
     setSecret('')
     setMessage(null)
     setError(null)
-  }
-
-  function applyTemplate(templateId: string) {
-    const template = templates.find((item) => item.id === templateId)
-    if (!template) return
-
-    setForm((current) => ({
-      ...current,
-      environment: template.id,
-      url: template.url,
-      name: current.name || template.label,
-      highlight: (template.production ? 'production' : (template.id as Highlight)) ?? 'none',
-    }))
   }
 
   async function handleSave() {
@@ -238,8 +226,15 @@ export function ConnectionManager({ open, connections, templates, redirectUri, o
                       <p className="meta">
                         {connection.kind === 'mock' ? 'Synthetische data' : connection.url}
                         {connection.configured ? '' : ` — ${connection.note}`}
-                      </p>
-                      {test && <ConnectionTestSummary test={test} compact />}
+                       </p>
+                       {connection.kind !== 'mock' && (
+                         <p className="meta">
+                           {connection.authType === 'interactive'
+                             ? 'Authenticatie: eigen Microsoft-account'
+                             : 'Authenticatie: application user (app-only)'}
+                         </p>
+                       )}
+                       {test && <ConnectionTestSummary test={test} compact />}
                     </div>
                   </div>
 
@@ -288,6 +283,7 @@ export function ConnectionManager({ open, connections, templates, redirectUri, o
             }}
           >
             <h3>{editing ? 'Verbinding bewerken' : 'Nieuwe verbinding'}</h3>
+            <p className="hint">Het omgevingsprofiel kiest alleen een categorie en standaardkleur. De URL bepaalt met welke omgeving je verbindt.</p>
 
             <div className="form-grid">
               <label className="field">
@@ -314,43 +310,32 @@ export function ConnectionManager({ open, connections, templates, redirectUri, o
               </label>
 
               <label className="field">
-                <span>Kleur</span>
+                <span>Omgevingsprofiel</span>
                 <select
-                  className={`highlight-select hl-${form.highlight}`}
-                  value={form.highlight}
-                  onChange={(event) => setForm({ ...form, highlight: event.target.value as Highlight })}
+                  className={`highlight-select hl-${form.environment}`}
+                  value={form.environment}
+                  onChange={(event) => setForm(current => applyConnectionProfile(current, event.target.value))}
                 >
-                  <option value="none" className="hl-option-none">Geen</option>
-                  <option value="dev" className="hl-option-dev">Dev (groen)</option>
-                  <option value="test" className="hl-option-test">Test (blauw)</option>
-                  <option value="acc" className="hl-option-acc">Acc (geel)</option>
-                  <option value="production" className="hl-option-production">Productie (rood)</option>
+                  {CONNECTION_PROFILES.map(profile => (
+                    <option key={profile.id} value={profile.id} className={`hl-option-${profile.id}`}>
+                      {profile.label} — {profile.color}
+                    </option>
+                  ))}
+                  <option value="custom">Eigen profiel — geen standaardkleur</option>
                 </select>
               </label>
 
               {form.kind === 'dataverse' && (
                 <>
-                  <label className="field">
-                    <span>Omgeving (sjabloon)</span>
-                    <select value={form.environment} onChange={(event) => applyTemplate(event.target.value)}>
-                      {templates.map((template) => (
-                        <option key={template.id} value={template.id}>
-                          {template.label}
-                        </option>
-                      ))}
-                      <option value="custom">Eigen URL</option>
-                    </select>
-                  </label>
-
                   <label className="field wide">
                     <span>URL</span>
                     <input
                       value={form.url ?? ''}
                       onChange={(event) => setForm({ ...form, url: event.target.value })}
-                      placeholder="https://operations-sav-test.crm4.dynamics.com/"
+                      placeholder="https://jouw-organisatie.crm4.dynamics.com/"
                       required
                     />
-                  </label>
+              </label>
 
                   <label className="field">
                     <span>Authenticatie</span>
@@ -412,6 +397,25 @@ export function ConnectionManager({ open, connections, templates, redirectUri, o
                 </>
               )}
             </div>
+
+            <details>
+              <summary>Kleur aanpassen (optioneel)</summary>
+              <label className="field">
+                <span>Kleur van de verbindingsbalk — overschrijft de profielkleur</span>
+                <select
+                  className={`highlight-select hl-${form.highlight}`}
+                  value={form.highlight}
+                  onChange={event => setForm({ ...form, highlight: event.target.value as Highlight })}
+                >
+                  <option value="none">Geen</option>
+                  {CONNECTION_PROFILES.map(profile => (
+                    <option key={profile.id} value={profile.id} className={`hl-option-${profile.id}`}>
+                      {profile.color}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </details>
 
             {message && <p className="test-ok">{message}</p>}
             {error && <p className="test-error">{error}</p>}

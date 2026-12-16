@@ -296,17 +296,70 @@ export function importRows(
 export interface SessionState {
   authenticated: boolean
   passwordConfigured: boolean
+  username?: string | null
+  permissions?: string[]
+}
+
+export interface AppUserInfo {
+  username: string
+  permissions: string[]
+  enabled: boolean
+  createdUtc: string
 }
 
 export function getSession(): Promise<SessionState> {
   return request<SessionState>('/api/session')
 }
 
-export async function login(password: string): Promise<void> {
+export async function exportXlsx(columns: string[], rows: unknown[][], fileName: string, links: (string | null)[][] = []): Promise<void> {
+  const response = await fetch('/api/export/xlsx', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ columns, rows, fileName, links }),
+  })
+  if (!response.ok) {
+    const data = (await response.json().catch(() => ({}))) as { error?: string }
+    throw new Error(data.error ?? 'Excel-export mislukt.')
+  }
+  const url = URL.createObjectURL(await response.blob())
+  const link = document.createElement('a')
+  link.href = url
+  link.download = fileName.endsWith('.xlsx') ? fileName : `${fileName}.xlsx`
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  URL.revokeObjectURL(url)
+}
+
+export function listUsers(): Promise<{ users: AppUserInfo[] }> {
+  return request<{ users: AppUserInfo[] }>('/api/users')
+}
+
+export function createUser(body: { username: string; password: string; permissions: string[] }): Promise<AppUserInfo> {
+  return request<AppUserInfo>('/api/users', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+}
+
+export function updateUser(username: string, body: { permissions?: string[]; enabled?: boolean; password?: string }): Promise<AppUserInfo> {
+  return request<AppUserInfo>(`/api/users/${encodeURIComponent(username)}`, {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+}
+
+export function deleteUser(username: string): Promise<unknown> {
+  return request(`/api/users/${encodeURIComponent(username)}`, { method: 'DELETE' })
+}
+
+export async function login(password: string, username = ''): Promise<void> {
   await request('/api/login', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ password }),
+    body: JSON.stringify({ username, password }),
   })
 }
 
