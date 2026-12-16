@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../backend/XrmPocket.Api/Tools/SqlAiSettingsStore.cs" Link="SqlAiSettingsStore.cs" />
+    <Compile Include="../../backend/XrmPocket.Api/Tools/SqlAiEndpoints.cs" Link="SqlAiEndpoints.cs" />
+  </ItemGroup>
+</Project>
