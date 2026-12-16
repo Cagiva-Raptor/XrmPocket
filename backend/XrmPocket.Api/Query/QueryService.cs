@@ -106,8 +106,7 @@ public sealed class QueryService
             };
 
             using var connection = new Sql4CdsConnection(dataSources);
-            if (usesJavascript)
-                connection.UseTDSEndpoint = false;
+            connection.UseTDSEndpoint = false;
             using var command = connection.CreateCommand();
             command.CommandText = CollationCompatibility.Normalize(sql);
             command.CommandTimeout = profile.TimeoutSeconds;
@@ -137,6 +136,7 @@ public sealed class QueryService
             var stopwatch = Stopwatch.StartNew();
             var fetchXml = new List<string>();
             var resultSets = new List<QueryResultSet>();
+            var columnLabels = SqlColumnLabels.Parse(request.Sql ?? "");
             var truncated = false;
             var rowsAffected = 0;
             var hasRowsAffected = false;
@@ -169,7 +169,9 @@ public sealed class QueryService
                     {
                         var columns = new List<ResultColumn>();
                         for (var i = 0; i < reader.FieldCount; i++)
-                            columns.Add(new ResultColumn(reader.GetName(i), reader.GetDataTypeName(i)));
+                            columns.Add(new ResultColumn(
+                                SqlColumnLabels.ForColumn(reader.GetName(i), columnLabels, resultSets.Count, i),
+                                reader.GetDataTypeName(i)));
 
                         var rows = new List<IReadOnlyList<object?>>();
                         while (reader.Read())
@@ -422,15 +424,12 @@ public sealed class QueryService
         null or DBNull => null,
         Money money => money.Value,
         OptionSetValue option => option.Value,
-        EntityReference reference => new Dictionary<string, object?>
-        {
-            ["id"] = reference.Id.ToString(),
-            ["name"] = reference.Name,
-            ["logicalName"] = reference.LogicalName
-        },
+        EntityReference reference => reference.Id.ToString(),
         DateTime dateTime => dateTime.ToUniversalTime().ToString("o", CultureInfo.InvariantCulture),
         Guid guid => guid.ToString(),
         byte[] bytes => Convert.ToBase64String(bytes),
+        _ when value.GetType().FullName == "MarkMpn.Sql4Cds.Engine.SqlEntityReference" =>
+            value.GetType().GetProperty("Id")?.GetValue(value)?.ToString(),
         _ => value
     };
 }

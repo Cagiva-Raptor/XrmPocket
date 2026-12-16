@@ -19,6 +19,8 @@ builder.Services.AddSingleton<ConnectionFactory>();
 builder.Services.AddSingleton<QueryService>();
 builder.Services.AddSingleton<StatementStore>();
 builder.Services.AddSingleton<UserFunctionStore>();
+builder.Services.AddSingleton<SqlAiSettingsStore>();
+builder.Services.AddSingleton<UserStore>();
 
 // De web-UI draait in ontwikkeling op de Vite-server (5173) en praat met deze API.
 const string DevCors = "dev-web";
@@ -38,6 +40,7 @@ app.UseDefaultFiles();
 app.UseStaticFiles();
 
 app.MapAccessGate();
+app.MapUserEndpoints();
 
 app.MapGet("/api/health", () => Results.Ok(new
 {
@@ -223,6 +226,10 @@ app.MapPost("/api/query", async (QueryRequest request, QueryService service, Can
     => Results.Ok(await service.ExecuteAsync(request, cancellationToken)));
 
 app.MapToolsEndpoints();
+app.MapXlsxExport();
+app.MapPrtEndpoints();
+app.MapPrtProposals();
+app.MapSqlAiEndpoints();
 
 app.MapGet("/api/functions", (UserFunctionStore store) => Results.Ok(new { functions = store.List() }));
 app.MapPut("/api/functions/{name}", (string name, SaveUserFunctionRequest request, UserFunctionStore store) =>
