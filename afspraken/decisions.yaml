@@ -345,3 +345,23 @@ notes:
       - web/src/api.ts
       - web/src/App.tsx
     status: active
+  - id: 2026-12-16-geheimen-nooit-tonen
+    date: 2026-12-16
+    title: "Geheimen (wachtwoorden, API-sleutels, secure-waarden, env-var-waarden van geheimen) worden nooit in chat, tool-uitvoer of logs getoond"
+    decision: "Waarden van geheimen worden niet getoond, ook niet als een query ze toevallig
+      teruggeeft. Dit geldt voor wachtwoorden, API-sleutels, tokens, secure configuratie en
+      omgevingsvariabelen die als geheim gelden (bijvoorbeeld sav_ApiEventsApimKey). Bij
+      het uitlezen van omgevingsvariabelen wordt de waarde van geheime variabelen niet
+      geselecteerd, of alleen als 'aanwezig' gemeld. Een al getoonde geheime waarde wordt
+      als gelekt beschouwd: de gebruiker beslist of die geroteerd wordt. Handhaving: bij
+      een query die een geheim kan raken, eerst de kolom uitsluiten of maskeren, en de
+      gebruiker melden zonder de waarde te herhalen."
+    rationale: "Op 2026-12-16 heeft een controle-query de APIM-subscription-key van
+      sav_ApiEventsApimKey in de chat getoond, terwijl dat niet mocht. Het gaat om een
+      herhaalde fout (eerder ook met wachtwoorden). Een vaste regel met een concrete
+      handhaving voorkomt dat dit opnieuw gebeurt."
+    files:
+      - afspraken/decisions.yaml
+      - docs/agent-prt.md
+    status: active
+
